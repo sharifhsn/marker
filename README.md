@@ -507,7 +507,7 @@ You can benchmark the performance of marker on your machine. Install marker manu
 
 ```shell
 git clone https://github.com/VikParuchuri/marker.git
-poetry install
+uv sync
 ```
 
 ### Overall PDF Conversion
