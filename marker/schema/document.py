@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import List, Sequence, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
 
 from marker.schema import BlockTypes
 from marker.schema.blocks import Block, BlockId, BlockOutput
@@ -28,6 +28,10 @@ class Document(BaseModel):
     block_type: BlockTypes = BlockTypes.Document
     table_of_contents: List[TocItem] | None = None
     debug_data_path: str | None = None  # Path that debug data was saved to
+    _page_id_map: dict = PrivateAttr(default=None)
+
+    def model_post_init(self, __context):
+        self._page_id_map = {page.page_id: page for page in self.pages}
 
     def get_block(self, block_id: BlockId):
         page = self.get_page(block_id.page_id)
@@ -37,10 +41,7 @@ class Document(BaseModel):
         return None
 
     def get_page(self, page_id):
-        for page in self.pages:
-            if page.page_id == page_id:
-                return page
-        return None
+        return self._page_id_map.get(page_id)
 
     def get_next_block(
         self, block: Block, ignored_block_types: List[BlockTypes] = None

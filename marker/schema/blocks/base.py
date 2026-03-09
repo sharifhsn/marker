@@ -49,7 +49,7 @@ class BlockId(BaseModel):
         return f"/page/{self.page_id}/{self.block_type.name}/{self.block_id}"
 
     def __hash__(self):
-        return hash(str(self))
+        return hash((self.page_id, self.block_id, self.block_type))
 
     def __repr__(self):
         return str(self)

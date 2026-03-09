@@ -24,6 +24,18 @@ from marker.logger import get_logger
 
 logger = get_logger()
 
+# Pre-compiled regex patterns for finalize_cell_text
+_RE_SPACED_SEQUENCES = re.compile(r"(\s?[.\-_…]){2,}")
+_RE_UNSPACED_SEQUENCES = re.compile(r"[.\-_…]{2,}")
+_RE_MATHBF = re.compile(r"\\mathbf\{([0-9.,$€£]+)\}")
+_RE_EMPTY_TAGS = re.compile(r"\\[a-zA-Z]+\{\s*\}")
+_RE_PHANTOM = re.compile(r"\\phantom\{.*?\}")
+_RE_QUAD = re.compile(r"\\quad")
+_RE_COMMA_SPACE = re.compile(r"\\,")
+_RE_MATHSF = re.compile(r"\\mathsf\{([^}]*)\}")
+_RE_UNCLOSED_TAGS = re.compile(r"\\[a-zA-Z]+\{([^}]*)$")
+_RE_TEXT_WRAP = re.compile(r"^\s*\\text\{([^}]*)\}\s*$")
+
 
 class TableProcessor(BaseProcessor):
     """
@@ -87,13 +99,15 @@ class TableProcessor(BaseProcessor):
 
         table_data = []
         for page in document.pages:
+            page_img = page.get_image(highres=True)
+            page_img_size = page_img.size
             for block in page.contained_blocks(document, self.block_types):
                 if block.block_type == BlockTypes.Table:
                     block.polygon = block.polygon.expand(0.01, 0.01)
                 image = block.get_image(document, highres=True)
                 image_poly = block.polygon.rescale(
                     (page.polygon.width, page.polygon.height),
-                    page.get_image(highres=True).size,
+                    page_img_size,
                 )
 
                 table_data.append(
@@ -102,7 +116,7 @@ class TableProcessor(BaseProcessor):
                         "page_id": page.page_id,
                         "table_image": image,
                         "table_bbox": image_poly.bbox,
-                        "img_size": page.get_image(highres=True).size,
+                        "img_size": page_img_size,
                         "ocr_block": any(
                             [
                                 page.text_extraction_method in ["surya"],
@@ -139,19 +153,23 @@ class TableProcessor(BaseProcessor):
         # Assign table cells to the table
         table_idx = 0
         for page in document.pages:
+            page_img_size = page.get_image(highres=True).size
             for block in page.contained_blocks(document, self.block_types):
                 block.structure = []  # Remove any existing lines, spans, etc.
                 cells: List[SuryaTableCell] = tables[table_idx].cells
+                block_offset_x = block.polygon.bbox[0]
+                block_offset_y = block.polygon.bbox[1]
                 for cell in cells:
                     # Rescale the cell polygon to the page size
                     cell_polygon = PolygonBox(polygon=cell.polygon).rescale(
-                        page.get_image(highres=True).size, page.polygon.size
+                        page_img_size, page.polygon.size
                     )
 
                     # Rescale cell polygon to be relative to the page instead of the table
-                    for corner in cell_polygon.polygon:
-                        corner[0] += block.polygon.bbox[0]
-                        corner[1] += block.polygon.bbox[1]
+                    cell_polygon = PolygonBox(polygon=[
+                        [c[0] + block_offset_x, c[1] + block_offset_y]
+                        for c in cell_polygon.polygon
+                    ])
 
                     cell_block = TableCell(
                         polygon=cell_polygon,
@@ -191,26 +209,16 @@ class TableProcessor(BaseProcessor):
             text = line["text"].strip()
             if not text or text == ".":
                 continue
-            # Spaced sequences: ". . .", "- - -", "_ _ _", "… … …"
-            text = re.sub(r"(\s?[.\-_…]){2,}", "", text)
-            # Unspaced sequences: "...", "---", "___", "……"
-            text = re.sub(r"[.\-_…]{2,}", "", text)
-            # Remove mathbf formatting if there is only digits with decimals/commas/currency symbols inside
-            text = re.sub(r"\\mathbf\{([0-9.,$€£]+)\}", r"<b>\1</b>", text)
-            # Drop empty tags like \overline{}
-            text = re.sub(r"\\[a-zA-Z]+\{\s*\}", "", text)
-            # Drop \phantom{...} (remove contents too)
-            text = re.sub(r"\\phantom\{.*?\}", "", text)
-            # Drop \quad
-            text = re.sub(r"\\quad", "", text)
-            # Drop \,
-            text = re.sub(r"\\,", "", text)
-            # Unwrap \mathsf{...}
-            text = re.sub(r"\\mathsf\{([^}]*)\}", r"\1", text)
-            # Handle unclosed tags: keep contents, drop the command
-            text = re.sub(r"\\[a-zA-Z]+\{([^}]*)$", r"\1", text)
-            # If the whole string is \text{...} → unwrap
-            text = re.sub(r"^\s*\\text\{([^}]*)\}\s*$", r"\1", text)
+            text = _RE_SPACED_SEQUENCES.sub("", text)
+            text = _RE_UNSPACED_SEQUENCES.sub("", text)
+            text = _RE_MATHBF.sub(r"<b>\1</b>", text)
+            text = _RE_EMPTY_TAGS.sub("", text)
+            text = _RE_PHANTOM.sub("", text)
+            text = _RE_QUAD.sub("", text)
+            text = _RE_COMMA_SPACE.sub("", text)
+            text = _RE_MATHSF.sub(r"\1", text)
+            text = _RE_UNCLOSED_TAGS.sub(r"\1", text)
+            text = _RE_TEXT_WRAP.sub(r"\1", text)
 
             # In case the above steps left no more latex math - We can unwrap
             text = unwrap_math(text)

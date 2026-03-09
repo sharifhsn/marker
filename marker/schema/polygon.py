@@ -2,32 +2,52 @@ from __future__ import annotations
 import copy
 from typing import List
 
-import numpy as np
-from pydantic import BaseModel, field_validator, computed_field
+from pydantic import BaseModel, PrivateAttr, field_validator, computed_field
 
 
 class PolygonBox(BaseModel):
     polygon: List[List[float]]
+    _bbox: List[float] = PrivateAttr(default=None)
 
-    @field_validator('polygon')
+    def model_post_init(self, __context):
+        self._bbox = [
+            min(c[0] for c in self.polygon),
+            min(c[1] for c in self.polygon),
+            max(c[0] for c in self.polygon),
+            max(c[1] for c in self.polygon),
+        ]
+
+    @field_validator("polygon")
     @classmethod
     def check_elements(cls, v: List[List[float]]) -> List[List[float]]:
         if len(v) != 4:
-            raise ValueError('corner must have 4 elements')
+            raise ValueError("corner must have 4 elements")
 
         for corner in v:
             if len(corner) != 2:
-                raise ValueError('corner must have 2 elements')
+                raise ValueError("corner must have 2 elements")
 
         min_x = min([corner[0] for corner in v])
         min_y = min([corner[1] for corner in v])
 
         # Ensure corners are clockwise from top left
         corner_error = f" .Corners are {v}"
-        assert v[2][1] >= min_y, f'bottom right corner should have a greater y value than top right corner' + corner_error
-        assert v[3][1] >= min_y, 'bottom left corner should have a greater y value than top left corner' + corner_error
-        assert v[1][0] >= min_x, 'top right corner should have a greater x value than top left corner' + corner_error
-        assert v[2][0] >= min_x, 'bottom right corner should have a greater x value than bottom left corner' + corner_error
+        assert v[2][1] >= min_y, (
+            "bottom right corner should have a greater y value than top right corner"
+            + corner_error
+        )
+        assert v[3][1] >= min_y, (
+            "bottom left corner should have a greater y value than top left corner"
+            + corner_error
+        )
+        assert v[1][0] >= min_x, (
+            "top right corner should have a greater x value than top left corner"
+            + corner_error
+        )
+        assert v[2][0] >= min_x, (
+            "bottom right corner should have a greater x value than bottom left corner"
+            + corner_error
+        )
         return v
 
     @property
@@ -69,11 +89,7 @@ class PolygonBox(BaseModel):
     @computed_field
     @property
     def bbox(self) -> List[float]:
-        min_x = min([corner[0] for corner in self.polygon])
-        min_y = min([corner[1] for corner in self.polygon])
-        max_x = max([corner[0] for corner in self.polygon])
-        max_y = max([corner[1] for corner in self.polygon])
-        return [min_x, min_y, max_x, max_y]
+        return self._bbox
 
     def expand(self, x_margin: float, y_margin: float) -> PolygonBox:
         new_polygon = []
@@ -144,14 +160,28 @@ class PolygonBox(BaseModel):
         else:
             return 0
 
-    def center_distance(self, other: PolygonBox, x_weight: float = 1, y_weight: float = 1, absolute=False):
+    def center_distance(
+        self,
+        other: PolygonBox,
+        x_weight: float = 1,
+        y_weight: float = 1,
+        absolute=False,
+    ):
         if not absolute:
-            return ((self.center[0] - other.center[0]) ** 2 * x_weight + (self.center[1] - other.center[1]) ** 2 * y_weight) ** 0.5
+            return (
+                (self.center[0] - other.center[0]) ** 2 * x_weight
+                + (self.center[1] - other.center[1]) ** 2 * y_weight
+            ) ** 0.5
         else:
-            return abs(self.center[0] - other.center[0]) * x_weight + abs(self.center[1] - other.center[1]) * y_weight
+            return (
+                abs(self.center[0] - other.center[0]) * x_weight
+                + abs(self.center[1] - other.center[1]) * y_weight
+            )
 
     def tl_distance(self, other: PolygonBox):
-        return ((self.bbox[0] - other.bbox[0]) ** 2 + (self.bbox[1] - other.bbox[1]) ** 2) ** 0.5
+        return (
+            (self.bbox[0] - other.bbox[0]) ** 2 + (self.bbox[1] - other.bbox[1]) ** 2
+        ) ** 0.5
 
     def rescale(self, old_size, new_size):
         # Point is in x, y format
@@ -175,10 +205,14 @@ class PolygonBox(BaseModel):
         return PolygonBox(polygon=new_corners)
 
     def overlap_x(self, other: PolygonBox):
-        return max(0, min(self.bbox[2], other.bbox[2]) - max(self.bbox[0], other.bbox[0]))
+        return max(
+            0, min(self.bbox[2], other.bbox[2]) - max(self.bbox[0], other.bbox[0])
+        )
 
     def overlap_y(self, other: PolygonBox):
-        return max(0, min(self.bbox[3], other.bbox[3]) - max(self.bbox[1], other.bbox[1]))
+        return max(
+            0, min(self.bbox[3], other.bbox[3]) - max(self.bbox[1], other.bbox[1])
+        )
 
     def intersection_area(self, other: PolygonBox):
         return self.overlap_x(other) * self.overlap_y(other)
@@ -216,4 +250,11 @@ class PolygonBox(BaseModel):
             bbox = list(bbox)
             bbox[2] = max(bbox[2], bbox[0] + 1)
             bbox[3] = max(bbox[3], bbox[1] + 1)
-        return cls(polygon=[[bbox[0], bbox[1]], [bbox[2], bbox[1]], [bbox[2], bbox[3]], [bbox[0], bbox[3]]])
+        return cls(
+            polygon=[
+                [bbox[0], bbox[1]],
+                [bbox[2], bbox[1]],
+                [bbox[2], bbox[3]],
+                [bbox[0], bbox[3]],
+            ]
+        )
